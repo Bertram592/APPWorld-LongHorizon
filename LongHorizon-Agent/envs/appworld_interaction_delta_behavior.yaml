@@ -1,0 +1,36 @@
+interaction:
+  - name: appworld
+    class_name: envs.appworld_interaction.AppWorldInteraction
+    config:
+      appworld_root: /mnt/vast/workspaces/cot_pixel_prediction/skillf/appworld
+      experiment_name: appworld_grpo_delta
+      use_subprocess: true
+      worker_python: /mnt/vast/home/ym56kacy/miniconda3/envs/appworld-worker/bin/python
+      worker_log_dir: /mnt/vast/workspaces/cot_pixel_prediction/skillf/appworld/experiments/outputs/appworld_worker_logs
+      max_turns: 20
+      reward_mode: delta
+      delta_reward_coef: 0.3
+      behavior_reward_enabled: true
+      behavior_api_success_reward: 0.02
+      behavior_db_change_reward: 0.03
+      behavior_execution_error_penalty: 0.03
+      behavior_repeated_error_penalty: 0.02
+      behavior_no_progress_penalty: 0.02
+      behavior_no_progress_patience: 3
+      process_reward_cap: 0.3
+      process_reward_min: -0.3
+      process_reward_max: 0.3
+      success_reward: 1.0
+      failure_reward: 0.0
+      max_observation_chars: 2000
+      max_consecutive_failures: 3
+      max_repeated_error: 2
+      max_api_doc_search_calls: 8
+      max_repeated_api_doc_query: 2
+      timeout_seconds: 100
+      max_api_calls_per_interaction: 100
+      raise_on_extra_parameters: true
+      load_ground_truth: true
+      ground_truth_mode: minimal
+      random_seed: 100
+      terminal_cache_size: 4096

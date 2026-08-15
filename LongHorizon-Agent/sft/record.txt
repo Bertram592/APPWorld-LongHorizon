@@ -1,0 +1,99 @@
+SFT之后，640 steps，能力显著提升，但是收敛到较为简单的任务上，difficulty-2 的退化正好可以作为 RL 要解决的问题：错误恢复、中程规划和跨步骤决策。
+difficulty-3 几乎不会成功，初期不能只采最难任务，否则大量 group reward 全为 0。
+典型失败 case：
+
+  - 6f4b9a5_*、32616b5_*、ffe6d5e_*
+    主要卡在 simple_note.get_notes/list_notes 这类不存在 API，反复调用到 50 轮。
+
+  - 3d9a636_1
+    反复查看 Venmo friends / phone contacts，接近 22k tokens，没有有效完成任务。
+    涉及 Spotify + file_system，出现 file_system.read_file 不存在，然后后续找歌/旧歌映射混乱。
+
+模型问题的典型表现：
+
+  - 调不存在 API：
+
+    simple_note.get_notes
+    simple_note.list_notes
+    file_system.read_file
+    venmo.get_balance
+    这是模型没有对齐 APPWorld 0.1 的 API schema。
+    这是模型没有对齐 APPWorld 0.1 的 API schema。
+
+  - 参数错：
+
+    Unexpected parameter
+    Validation error
+    field required
+
+    说明模型知道大概该用哪个 app，但不熟悉具体参数。
+
+  - 重复无效动作：
+    反复查同一个 playlist / contacts / notes / transactions，到 50 轮仍不 complete_task。
+
+  - 上下文膨胀：
+    很多失败 case 到 prompt_tokens > 20000 后开始重复和退化。、
+| SFT 后的问题 | 后续采用的方法 | 实际作用 |
+|---|---|---|
+| 调用不存在的 API | 清洗 SFT 数据，删除执行后出现 `No API named`、Traceback 的监督目标；保留错误 observation 及后续正确修正 action | 避免继续把错误 API 当作正样本训练 |
+| API 参数错误 | Prompt 要求不确定时先 `search_api_docs/show_api_doc`；清洗 `Unexpected parameter/field required` 的错误 action | 改善 API schema 和参数对齐 |
+| 重复无效动作 | RL 将 `max_turns` 从采集时的50降到20；设置连续失败、重复错误终止阈值；Prompt 要求状态修改后最多验证一次并立即 `complete_task()` | 限制错误轨迹无限空转，但不一定让模型真正学会正确停止 |
+| 上下文膨胀 | `MAX_PROMPT_LENGTH=4096`、`MAX_RESPONSE_LENGTH=8192`、`MAX_MODEL_LEN=12288`；单轮 observation 截断；历史裁剪支持 `Execution output:` | 避免 prompt 增长到20K–60K后模型退化或请求失败 |
+| 打印大列表/JSON | Prompt 要求只输出数量、ID和必要字段；禁止完整打印联系人、交易、API文档 | 减少 observation 膨胀和后续重复 |
+| 失败轨迹没有学习信号 | 从 binary GRPO 扩展到 verifier-delta turn credit | 正确的局部状态推进能够获得当前 action 的过程信用 |
+| Reward 落错 token | 把每轮 `turn_score` 对齐到对应 assistant action span，而不是最后的 observation token | 确保 reward 真正经过 `response_mask` 进入 actor 梯度 |
+| API 错误和重复动作仍频繁 | 设计 Behavior Reward：无效调用 `-0.02`，完全重复动作 `-0.01` | 下一阶段针对 schema 错误和空转；尚未完成正式实测 |
+RL reward设计 outcome + 结合verifier rubrics的process reward
+工程：小规模实验+5 turns成功，扩展到20 turns出现了OOM、截断等问题，调整G 调整Batchsize
+
+实际实验：
+现在主要问题是模型输出仍偏长，response_length/clip_ratio 经常较高，很多样本打满 4096。
+失败模式也很集中：终止/错误样本里 TypeError: 'NoneType' object is not iterable 出现 50 次，基本是模型把登录/API 返
+回的 None 当成列表或 dict 继续处理；同时没有任何 complete_task 调用。再加上 response_length/clip_ratio 很高，36 个
+step 里 25 个 step clip_ratio >= 0.75，模型经常输出被 4096 截断。
+
+环境兼容错误：appworld环境和我的虚拟环境不适配，两个不是一个python，导致环境沟通有问题，测试正常，训练异常
+
+• 这个 vanilla 实验是 CPU 内存 OOM 挂的，不是 APPWorld 环境或 reward 代码报错： 代码路径上确实有一个高风险点：AppWorldWorkerClient 只在正常终止、calculate_score 或 finalize_interaction 被调用时
+  关闭；如果 Ray/agent loop 某个分支丢失了 finalize，父进程没有兜底析构，子进程会一直挂着。先确认当前还有哪些作业和
+  对应节点，再决定是否需要立即 patch。
+  这次主要是用几类办法解决 CPU OOM：
+
+  1. 修掉 APPWorld worker 泄漏
+      - 在 agent loop 的正常结束、异常结束、提前终止路径里都调用 finalize_interaction。
+      - AppWorldWorkerClient.close() 里显式关闭 pipe、等待子进程退出，必要时 kill，并把 process=None。
+      - 增加 __del__ 兜底清理。
+      - 结果是 APPWorld worker 数量不再随 step 持续增长。
+
+  2. 避免 Ray 因 APPWorld 执行异常残留资源
+      - appworld_worker.py 里把 _execute 异常转成 observation：
+        Execution failed: ...
+
+      - 这样单个 task 的 API 调用失败不会把 Ray worker 或交互进程打崩，减少僵尸进程和内存残留。
+
+  3. 关闭 FSDP CPU offload
+      - 设置：
+
+        actor_rollout_ref.actor.fsdp_config.param_offload=False
+        actor_rollout_ref.actor.fsdp_config.optimizer_offload=False
+
+      - 之前 offload 会把模型参数/优化器状态压到 CPU 内存，8 卡训练时 CPU 压力很大。
+      - 关闭后主要占 GPU 显存，CPU 内存明显稳定。
+
+  4. 减少无效 rollout 占用
+      - 对 finish_reason=length、连续执行失败、重复错误等情况提前结束当前 task。
+      - 防止模型空转到最大 turns，减少历史上下文、rollout JSON 和交互状态在内存里的堆积。
+
+  5. 控制验证和保存频率
+      - 不再频繁 validation/checkpoint。
+      - 当前 vanilla 实验改成只在 100/150/200 保存和验证。
+      - 这减少了训练中间反复创建评测环境、保存状态、加载/同步权重带来的 CPU 峰值。
+
+  6. 实测确认内存曲线
+      - 先跑了 20-step monitor。
+      - CPU memory 大约从 213G 增到 279G 后趋稳。
+      - APPWorld worker 数量保持有界，结束后能回收。
+      - 因此判断 200 steps 在 512G/640G CPU 内存下应该不会再因为线性泄漏 OOM。
+
+  核心原因是：之前不是单纯 batch 太大，而是 APPWorld 子进程/交互对象没有完整释放 + CPU offload 加重内存压力。现在 worker 生命周期闭环了，同时
+  offload 关掉，所以 CPU 内存不再持续无界增长。

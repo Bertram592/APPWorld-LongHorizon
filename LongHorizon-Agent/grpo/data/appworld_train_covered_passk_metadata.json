@@ -1,0 +1,9 @@
+{
+  "source_summary": "/mnt/vast/home/ym56kacy/skill/verl-search-src/LongHorizon-Agent/grpo/data/covered_scan/appworld_train_sft640_pass8_worker_20260812_193046/summary.json",
+  "prompt_file": "/mnt/vast/home/ym56kacy/skill/verl-search-src/LongHorizon-Agent/eval/appworld_raw_code_agent_prompt.txt",
+  "appworld_root": "/mnt/vast/workspaces/cot_pixel_prediction/skillf/appworld",
+  "pass4_rows": 55,
+  "pass8_rows": 61,
+  "pass4_path": "/mnt/vast/home/ym56kacy/skill/verl-search-src/LongHorizon-Agent/grpo/data/appworld_train_covered_pass4.parquet",
+  "pass8_path": "/mnt/vast/home/ym56kacy/skill/verl-search-src/LongHorizon-Agent/grpo/data/appworld_train_covered_pass8.parquet"
+}
