@@ -50,15 +50,15 @@ qwen3.7-plus
 训练任务：90 个 train tasks
 rollouts_per_task: 16
 总 rollout: 971
-成功轨迹目标: 600
-最终成功轨迹: 600
-成功率: 61.8%
+成功轨迹目标: 720
+最终成功轨迹: 720
+成功率: 74.2%
 ```
 
 原始数据：
 
 ```text
-successful_trajectories.jsonl: 600 条
+successful_trajectories.jsonl: 720 条
 sft_turns.jsonl: 8753 个 assistant action
 ```
 
